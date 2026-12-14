@@ -1,0 +1,90 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+// Anchored VWAP + Standard Deviation Bands — DAS Replay Pine Script pack
+//
+// Purpose
+//   Volume-weighted average price that restarts at an intraday anchor, with
+//   1σ, 2σ and 3σ bands (the volume-weighted standard deviation of price
+//   around the VWAP since the anchor) and shaded zones between them.
+//
+// Anchors
+//   Session        first bar of each trading day (04:00 ET on an
+//                  extended-hours chart, 09:30 ET on a regular-hours one)
+//   Regular open   first bar at or after 09:30 ET each day
+//   Time of day    first bar at or after the chosen ET time each day
+//                  (e.g. 10:00 to anchor after the opening drive)
+//
+// Notes
+//   Standard Pine v6 (runs on TradingView too). No request.security, no flow.*.
+//   Bars before the first anchor of the day read na (no partial VWAP).
+//
+// License: MIT — see LICENSE. © 2026 Shark Belly Industries, LLC (DAS Replay)
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("Anchored VWAP + σ Bands", shorttitle = "AVWAP σ", overlay = true)
+
+const string ANCHOR_SESSION = "Session"
+const string ANCHOR_REGULAR = "Regular open"
+const string ANCHOR_TIME = "Time of day"
+const string EXCHANGE_TZ = "America/New_York"
+const string BANDS = "Bands"
+
+anchorMode = input.string(ANCHOR_SESSION, "Anchor", options = [ANCHOR_SESSION, ANCHOR_REGULAR, ANCHOR_TIME])
+anchorHour = input.int(10, "Time of day: hour (ET)", minval = 0, maxval = 23, inline = "tod")
+anchorMin  = input.int(0, "minute", minval = 0, maxval = 59, inline = "tod")
+src        = input.source(hlc3, "Source")
+mult1      = input.float(1.0, "Band 1 (σ)", minval = 0.1, step = 0.1, group = BANDS)
+mult2      = input.float(2.0, "Band 2 (σ)", minval = 0.1, step = 0.1, group = BANDS)
+mult3      = input.float(3.0, "Band 3 (σ)", minval = 0.1, step = 0.1, group = BANDS)
+showBand3  = input.bool(true, "Show band 3", group = BANDS)
+
+// Minutes since ET midnight at the bar's open, so every anchor compares like with like.
+etMinute(int t) =>
+    hour(t, EXCHANGE_TZ) * 60 + minute(t, EXCHANGE_TZ)
+
+const int REGULAR_OPEN_MINUTE = 9 * 60 + 30
+
+newDay = bar_index == 0 or dayofmonth(time, EXCHANGE_TZ) != dayofmonth(time[1], EXCHANGE_TZ)
+crossedMinute(int target) =>
+    etMinute(time) >= target and (newDay or etMinute(time[1]) < target)
+
+anchorMinute = anchorMode == ANCHOR_REGULAR ? REGULAR_OPEN_MINUTE : anchorHour * 60 + anchorMin
+isAnchor = anchorMode == ANCHOR_SESSION ? newDay : crossedMinute(anchorMinute)
+
+var float sumV   = na
+var float sumPV  = na
+var float sumP2V = na
+if isAnchor
+    sumV   := 0.0
+    sumPV  := 0.0
+    sumP2V := 0.0
+else if newDay
+    sumV   := na
+    sumPV  := na
+    sumP2V := na
+
+if not na(sumV)
+    sumV   += volume
+    sumPV  += src * volume
+    sumP2V += src * src * volume
+
+vwap  = sumV > 0 ? sumPV / sumV : na
+sigma = sumV > 0 ? math.sqrt(math.max(sumP2V / sumV - vwap * vwap, 0)) : na
+
+pVwap = plot(vwap, "VWAP", #f5a623, 2, plot.style_linebr)
+pU1 = plot(vwap + sigma * mult1, "Upper 1σ", color.new(#42a5f5, 30), 1, plot.style_linebr)
+pL1 = plot(vwap - sigma * mult1, "Lower 1σ", color.new(#42a5f5, 30), 1, plot.style_linebr)
+pU2 = plot(vwap + sigma * mult2, "Upper 2σ", color.new(#ab47bc, 30), 1, plot.style_linebr)
+pL2 = plot(vwap - sigma * mult2, "Lower 2σ", color.new(#ab47bc, 30), 1, plot.style_linebr)
+pU3 = plot(showBand3 ? vwap + sigma * mult3 : na, "Upper 3σ", color.new(#ef5350, 30), 1, plot.style_linebr)
+pL3 = plot(showBand3 ? vwap - sigma * mult3 : na, "Lower 3σ", color.new(#ef5350, 30), 1, plot.style_linebr)
+
+fill(pU1, pL1, color.new(#42a5f5, 92), "1σ zone")
+fill(pU2, pU1, color.new(#ab47bc, 94), "Upper 2σ zone")
+fill(pL1, pL2, color.new(#ab47bc, 94), "Lower 2σ zone")
+fill(pU3, pU2, color.new(#ef5350, 95), "Upper 3σ zone")
+fill(pL2, pL3, color.new(#ef5350, 95), "Lower 3σ zone")
+
+alertcondition(ta.crossover(close, vwap), "Close crossed above VWAP", "Close crossed above anchored VWAP")
+alertcondition(ta.crossunder(close, vwap), "Close crossed below VWAP", "Close crossed below anchored VWAP")
+alertcondition(ta.crossover(high, vwap + sigma * mult2), "Tagged upper 2σ", "High tagged the upper 2σ band")
+alertcondition(ta.crossunder(low, vwap - sigma * mult2), "Tagged lower 2σ", "Low tagged the lower 2σ band")

@@ -1,0 +1,132 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+// Session Volume Profile (POC / VAH / VAL) — DAS Replay Pine Script pack
+//
+// Purpose
+//   Builds the current session's volume-at-price histogram: the session's
+//   range is split into equal rows and each bar's volume is spread across the
+//   rows its high–low range covers. Draws the histogram, the Point of Control
+//   (POC, the row with the most volume), and the Value Area High/Low
+//   (VAH/VAL: the rows holding the chosen share of session volume, grown
+//   outward from the POC).
+//
+// Inputs
+//   Session           Full day (premarket + regular + after hours) or
+//                     Regular hours only (09:30–16:00 ET)
+//   Rows              histogram resolution
+//   Value area (%)    share of session volume inside VAH–VAL (70 is standard)
+//   Width (bars)      length of the widest histogram row
+//   Placement         rows grow left from the latest bar (always in view), or
+//                     right from the session's first bar
+//
+// Notes
+//   Standard Pine v6 (runs on TradingView too). No request.security, no flow.*.
+//   Drawings are placed by bar time, so a 960-bar extended session needs no
+//   max_bars_back. One box per row and three lines are created once and
+//   moved, so the object count never grows. The profile is built on the chart's last bar only (the
+//   realtime bar, or the last closed bar), so a long 1m history stays cheap.
+//
+// License: MIT — see LICENSE. © 2026 Shark Belly Industries, LLC (DAS Replay)
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("Session Volume Profile", shorttitle = "Session VP", overlay = true,
+     max_boxes_count = 120, max_lines_count = 3)
+
+const string FULL_DAY = "Full day"
+const string REGULAR_ONLY = "Regular hours only"
+const string EXCHANGE_TZ = "America/New_York"
+const string REGULAR_SESSION = "0930-1600"
+const string PLACE_RIGHT = "Right edge (latest bar)"
+const string PLACE_START = "Session start"
+
+sessionMode = input.string(FULL_DAY, "Session", options = [FULL_DAY, REGULAR_ONLY])
+placement   = input.string(PLACE_RIGHT, "Histogram placement", options = [PLACE_RIGHT, PLACE_START])
+rows        = input.int(24, "Rows", minval = 6, maxval = 100)
+valuePct    = input.float(70, "Value area (%)", minval = 10, maxval = 100) / 100
+widthBars   = input.int(40, "Width of the widest row (bars)", minval = 5, maxval = 300)
+rowColor    = input.color(color.new(#5c6bc0, 70), "Rows", display = display.none)
+valueColor  = input.color(color.new(#42a5f5, 55), "Value area rows", display = display.none)
+pocColor    = input.color(#f5a623, "POC", display = display.none)
+edgeColor   = input.color(color.new(#42a5f5, 20), "VAH / VAL", display = display.none)
+
+newDay = bar_index == 0 or dayofmonth(time, EXCHANGE_TZ) != dayofmonth(time[1], EXCHANGE_TZ)
+inSession = sessionMode == FULL_DAY or not na(time(timeframe.period, REGULAR_SESSION, EXCHANGE_TZ))
+
+var array<float> barHighs = array.new<float>()
+var array<float> barLows = array.new<float>()
+var array<float> barVols = array.new<float>()
+var int sessionStart = na
+barMs = timeframe.in_seconds() * 1000
+
+if newDay
+    barHighs.clear()
+    barLows.clear()
+    barVols.clear()
+    sessionStart := na
+if inSession
+    if na(sessionStart)
+        sessionStart := time
+    barHighs.push(high)
+    barLows.push(low)
+    barVols.push(volume)
+
+// Volume per row: each bar's volume spread evenly over the rows its range touches.
+profileOf(float top, float bottom, float step) =>
+    array<float> bins = array.new<float>(rows, 0.0)
+    for j = 0 to barVols.size() - 1
+        int first = math.min(rows - 1, int(math.floor((barLows.get(j) - bottom) / step)))
+        int last = math.min(rows - 1, int(math.floor((barHighs.get(j) - bottom) / step)))
+        float share = barVols.get(j) / (last - first + 1)
+        for r = first to last
+            bins.set(r, bins.get(r) + share)
+    bins
+
+// Grows the value area outward from the POC, one neighbouring row at a time, larger side first.
+valueAreaOf(array<float> bins, int poc) =>
+    float target = bins.sum() * valuePct
+    float inside = bins.get(poc)
+    int up = poc
+    int down = poc
+    while inside < target and (up < rows - 1 or down > 0)
+        float above = up < rows - 1 ? bins.get(up + 1) : -1.0
+        float below = down > 0 ? bins.get(down - 1) : -1.0
+        if above >= below
+            up += 1
+            inside += above
+        else
+            down -= 1
+            inside += below
+    [up, down]
+
+var array<box> rowBoxes = array.new<box>()
+if rowBoxes.size() == 0
+    for r = 0 to rows - 1
+        rowBoxes.push(box.new(na, na, na, na, border_color = na, bgcolor = rowColor, xloc = xloc.bar_time))
+var line pocLine = line.new(na, na, na, na, xloc.bar_time, color = pocColor, width = 2)
+var line vahLine = line.new(na, na, na, na, xloc.bar_time, color = edgeColor)
+var line valLine = line.new(na, na, na, na, xloc.bar_time, color = edgeColor)
+
+placeLevel(line level, float price) =>
+    level.set_xy1(sessionStart, price)
+    level.set_xy2(time, price)
+
+// The profile only matters where it is seen, so it is built on the chart's last bar
+// (the realtime bar, or the last closed one when no realtime bar follows).
+drawNow = barstate.islast or barstate.islastconfirmedhistory
+if drawNow and barVols.size() > 0
+    float top = barHighs.max()
+    float bottom = barLows.min()
+    float step = math.max(top - bottom, syminfo.mintick) / rows
+    array<float> bins = profileOf(top, bottom, step)
+    float peak = bins.max()
+    int pocRow = bins.indexof(peak)
+    [upRow, downRow] = valueAreaOf(bins, pocRow)
+    for r = 0 to rows - 1
+        int length = peak > 0 ? math.round(widthBars * bins.get(r) / peak) : 0
+        box row = rowBoxes.get(r)
+        int left = placement == PLACE_START ? sessionStart : time - length * barMs
+        row.set_lefttop(left, bottom + step * (r + 1))
+        row.set_rightbottom(left + length * barMs, bottom + step * r)
+        row.set_bgcolor(r >= downRow and r <= upRow ? valueColor : rowColor)
+    placeLevel(pocLine, bottom + step * (pocRow + 0.5))
+    placeLevel(vahLine, bottom + step * (upRow + 1))
+    placeLevel(valLine, bottom + step * downRow)

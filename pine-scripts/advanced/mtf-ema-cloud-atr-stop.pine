@@ -1,0 +1,77 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+// MTF EMA Cloud + ATR Trailing Stop — DAS Replay Pine Script pack
+//
+// Purpose
+//   A fast/slow EMA cloud computed on a higher timeframe of the same symbol
+//   (green when the fast EMA is above the slow one, red below), plus an ATR
+//   Chandelier trailing stop on the chart timeframe: the long stop trails the
+//   highest high minus ATR × multiple, the short stop the lowest low plus it,
+//   and the stop flips side when price closes through it.
+//
+// Inputs
+//   Cloud timeframe     higher timeframe for the EMAs (the chart's own when it
+//                       is not higher than the chart)
+//   Fast / slow EMA     cloud lengths
+//   ATR length / mult   Chandelier stop distance
+//   Lookback            bars for the highest high / lowest low
+//
+// Notes
+//   Standard Pine v6 (runs on TradingView too). request.security reads the
+//   chart's own symbol only, with the closed higher-timeframe value
+//   ([1] + lookahead_on), so the cloud never repaints on history or realtime.
+//   No flow.*.
+//
+// License: MIT — see LICENSE. © 2026 Shark Belly Industries, LLC (DAS Replay)
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("MTF EMA Cloud + ATR Trailing Stop", shorttitle = "MTF Cloud/ATR", overlay = true)
+
+const string CLOUD = "EMA cloud"
+const string STOP = "ATR trailing stop"
+
+cloudTf   = input.timeframe("15", "Cloud timeframe", group = CLOUD)
+fastLen   = input.int(9, "Fast EMA", minval = 1, group = CLOUD)
+slowLen   = input.int(21, "Slow EMA", minval = 2, group = CLOUD)
+atrLen    = input.int(14, "ATR length", minval = 1, group = STOP)
+atrMult   = input.float(3.0, "ATR multiple", minval = 0.1, step = 0.1, group = STOP)
+lookback  = input.int(22, "Highest high / lowest low lookback", minval = 1, group = STOP)
+bullColor = input.color(#26a69a, "Bullish", display = display.none)
+bearColor = input.color(#ef5350, "Bearish", display = display.none)
+
+tf = timeframe.in_seconds(cloudTf) > timeframe.in_seconds() ? cloudTf : timeframe.period
+[fastHtf, slowHtf] = request.security(syminfo.tickerid, tf,
+     [ta.ema(close, fastLen)[1], ta.ema(close, slowLen)[1]], lookahead = barmerge.lookahead_on)
+
+cloudUp = fastHtf >= slowHtf
+pFast = plot(fastHtf, "Fast EMA (HTF)", cloudUp ? bullColor : bearColor, 1)
+pSlow = plot(slowHtf, "Slow EMA (HTF)", color.new(cloudUp ? bullColor : bearColor, 50), 1)
+fill(pFast, pSlow, color.new(cloudUp ? bullColor : bearColor, 85), "Cloud")
+
+// ── Chandelier trailing stop ────────────────────────────────────────────────
+// A stop only ratchets toward price while price stays on its side of it.
+atr = ta.atr(atrLen)
+longStop = ta.highest(high, lookback) - atr * atrMult
+longStopPrev = nz(longStop[1], longStop)
+longStop := close[1] > longStopPrev ? math.max(longStop, longStopPrev) : longStop
+shortStop = ta.lowest(low, lookback) + atr * atrMult
+shortStopPrev = nz(shortStop[1], shortStop)
+shortStop := close[1] < shortStopPrev ? math.min(shortStop, shortStopPrev) : shortStop
+
+var int direction = 1
+previousDirection = direction
+if close > shortStopPrev
+    direction := 1
+else if close < longStopPrev
+    direction := -1
+
+flipLong  = direction == 1 and previousDirection == -1
+flipShort = direction == -1 and previousDirection == 1
+
+plot(direction == 1 ? longStop : na, "Long stop", bullColor, 2, plot.style_linebr)
+plot(direction == -1 ? shortStop : na, "Short stop", bearColor, 2, plot.style_linebr)
+plotshape(flipLong, "Flip long", shape.circle, location.belowbar, bullColor, size = size.tiny)
+plotshape(flipShort, "Flip short", shape.circle, location.abovebar, bearColor, size = size.tiny)
+
+alertcondition(flipLong, "ATR stop flipped long", "Close above the short trailing stop")
+alertcondition(flipShort, "ATR stop flipped short", "Close below the long trailing stop")
+alertcondition(ta.cross(fastHtf, slowHtf), "HTF EMA cross", "Higher-timeframe fast EMA crossed the slow EMA")

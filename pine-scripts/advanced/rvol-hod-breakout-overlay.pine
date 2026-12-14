@@ -1,0 +1,61 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+// RVOL Spikes + High-of-Day Breakouts — DAS Replay Pine Script pack
+//
+// Purpose
+//   Momentum day-trading overlay. Tracks the running high of day (premarket
+//   included on an extended-hours chart) and marks the bar that closes above
+//   the prior HOD. Separately flags relative-volume spikes: bars whose volume
+//   is at least N× the average of the previous bars. A breakout on a spike
+//   bar is called out on its own ("HOD + volume"), the classic small-cap
+//   continuation trigger.
+//
+// Inputs
+//   RVOL lookback          bars in the average the current bar is compared to
+//   RVOL spike threshold   multiple of that average that counts as a spike
+//   Ignore first bars      skip breakouts this early in the day, where every
+//                          new bar is a new high
+//
+// Notes
+//   Standard Pine v6 (runs on TradingView too). No request.security, no flow.*.
+//   Use the alertconditions to drive DAS Replay or TradingView alerts.
+//
+// License: MIT — see LICENSE. © 2026 Shark Belly Industries, LLC (DAS Replay)
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("RVOL Spikes + HOD Breakouts", shorttitle = "RVOL/HOD", overlay = true)
+
+const string EXCHANGE_TZ = "America/New_York"
+
+rvolLen    = input.int(20, "RVOL lookback (bars)", minval = 2, maxval = 500)
+rvolSpike  = input.float(3.0, "RVOL spike threshold (×)", minval = 1.0, step = 0.5)
+warmupBars = input.int(3, "Ignore breakouts in the first bars of the day", minval = 0, maxval = 60)
+hodColor   = input.color(#f5a623, "High of day", display = display.none)
+spikeColor = input.color(color.new(#42a5f5, 85), "Spike bar background", display = display.none)
+breakColor = input.color(#26a69a, "Breakout", display = display.none)
+
+newDay = bar_index == 0 or dayofmonth(time, EXCHANGE_TZ) != dayofmonth(time[1], EXCHANGE_TZ)
+
+var float hod = na
+var int barsToday = 0
+priorHod = newDay ? na : hod
+hod := newDay ? high : math.max(hod, high)
+barsToday := newDay ? 1 : barsToday + 1
+
+avgVolume = ta.sma(volume, rvolLen)[1]
+rvol = avgVolume > 0 ? volume / avgVolume : na
+isSpike = rvol >= rvolSpike
+
+hodBreak = not na(priorHod) and barsToday > warmupBars and close > priorHod
+hodBreakOnVolume = hodBreak and isSpike
+
+plot(hod, "High of day", hodColor, 1, plot.style_stepline)
+plot(rvol, "RVOL (×)", display = display.data_window)
+bgcolor(isSpike ? spikeColor : na, title = "RVOL spike")
+plotshape(hodBreak and not isSpike, "HOD break", shape.triangleup, location.belowbar,
+     color.new(breakColor, 40), size = size.tiny)
+plotshape(hodBreakOnVolume, "HOD break on volume", shape.labelup, location.belowbar, breakColor,
+     text = "HOD", textcolor = color.white, size = size.small)
+
+alertcondition(isSpike, "RVOL spike", "Bar volume at or above the RVOL spike threshold")
+alertcondition(hodBreak, "HOD break", "Close above the prior high of day")
+alertcondition(hodBreakOnVolume, "HOD break on volume", "Close above the prior high of day on an RVOL spike")

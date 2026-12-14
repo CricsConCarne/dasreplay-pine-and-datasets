@@ -1,0 +1,164 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+// Key Levels Suite — DAS Replay Pine Script pack
+//
+// Purpose
+//   The intraday levels a day trader marks before the open, drawn as lines
+//   with labels:
+//     PMH / PML     premarket high / low (04:00–09:29 ET)
+//     PDH / PDL     prior day's regular-session high / low
+//     PDC           prior day's regular-session close (09:30–16:00 ET)
+//     OR5 H / L     opening range high / low of the first 5 minutes from 09:30
+//     OR15 H / L    the same for the first 15 minutes (both lengths editable)
+//
+// Notes
+//   Standard Pine v6 (runs on TradingView too). No request.security, no flow.*.
+//   Premarket levels need an extended-hours chart (they read na on a
+//   regular-hours-only chart). Prior-day levels come from the chart's own
+//   regular-session bars, so they appear from the second day loaded.
+//   Opening ranges need a chart timeframe no longer than the range.
+//   Each label sits on the bar that set its level (where the premarket high
+//   printed, and so on), created once and moved; the lines carry the level
+//   forward.
+//
+// License: MIT — see LICENSE. © 2026 Shark Belly Industries, LLC (DAS Replay)
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("Key Levels Suite", shorttitle = "Key Levels", overlay = true, max_labels_count = 10)
+
+const string EXCHANGE_TZ = "America/New_York"
+const string PREMARKET = "0400-0930"
+const string REGULAR = "0930-1600"
+const string LEVELS = "Levels"
+const int MS_PER_MINUTE = 60000
+
+showPremarket = input.bool(true, "Premarket high / low", group = LEVELS)
+showPriorDay  = input.bool(true, "Prior day high / low / close", group = LEVELS)
+showOr        = input.bool(true, "Opening ranges", group = LEVELS)
+orShort       = input.int(5, "Opening range A (minutes)", minval = 1, maxval = 120, group = LEVELS)
+orLong        = input.int(15, "Opening range B (minutes)", minval = 1, maxval = 240, group = LEVELS)
+pmColor       = input.color(#ab47bc, "Premarket", display = display.none)
+pdColor       = input.color(#90a4ae, "Prior day", display = display.none)
+orColor       = input.color(#f5a623, "Opening range", display = display.none)
+
+newDay = bar_index == 0 or dayofmonth(time, EXCHANGE_TZ) != dayofmonth(time[1], EXCHANGE_TZ)
+inPremarket = not na(time(timeframe.period, PREMARKET, EXCHANGE_TZ))
+inRegular = not na(time(timeframe.period, REGULAR, EXCHANGE_TZ))
+regularOpen = timestamp(EXCHANGE_TZ, year(time, EXCHANGE_TZ), month(time, EXCHANGE_TZ),
+     dayofmonth(time, EXCHANGE_TZ), 9, 30)
+
+// A level and the bar time it was set on, where its label sits.
+type Level
+    float price = na
+    int origin = na
+
+raiseTo(Level level, float price) =>
+    if na(level.price) or price > level.price
+        level.price := price
+        level.origin := time
+
+lowerTo(Level level, float price) =>
+    if na(level.price) or price < level.price
+        level.price := price
+        level.origin := time
+
+// ── premarket ───────────────────────────────────────────────────────────────
+var Level pmHigh = Level.new()
+var Level pmLow = Level.new()
+if newDay
+    pmHigh := Level.new()
+    pmLow := Level.new()
+if inPremarket
+    raiseTo(pmHigh, high)
+    lowerTo(pmLow, low)
+
+// ── prior day (regular session) ─────────────────────────────────────────────
+var Level dayHigh = Level.new()
+var Level dayLow = Level.new()
+var Level dayClose = Level.new()
+var Level pdHigh = Level.new()
+var Level pdLow = Level.new()
+var Level pdClose = Level.new()
+if newDay and not na(dayClose.price)
+    pdHigh := dayHigh
+    pdLow := dayLow
+    pdClose := dayClose
+if newDay
+    dayHigh := Level.new()
+    dayLow := Level.new()
+    dayClose := Level.new()
+if inRegular
+    raiseTo(dayHigh, high)
+    lowerTo(dayLow, low)
+    dayClose.price := close
+    dayClose.origin := time
+
+// ── opening ranges ──────────────────────────────────────────────────────────
+// High and low of the bars opening inside the first `minutes` of the regular session.
+openingRange(int minutes) =>
+    var Level rangeHigh = Level.new()
+    var Level rangeLow = Level.new()
+    if newDay
+        rangeHigh := Level.new()
+        rangeLow := Level.new()
+    if time >= regularOpen and time < regularOpen + minutes * MS_PER_MINUTE
+        raiseTo(rangeHigh, high)
+        lowerTo(rangeLow, low)
+    [rangeHigh, rangeLow]
+
+[orAHigh, orALow] = openingRange(orShort)
+[orBHigh, orBLow] = openingRange(orLong)
+
+// ── lines ───────────────────────────────────────────────────────────────────
+plot(showPremarket ? pmHigh.price : na, "PMH", pmColor, 1, plot.style_linebr)
+plot(showPremarket ? pmLow.price : na, "PML", pmColor, 1, plot.style_linebr)
+plot(showPriorDay ? pdHigh.price : na, "PDH", pdColor, 1, plot.style_linebr)
+plot(showPriorDay ? pdLow.price : na, "PDL", pdColor, 1, plot.style_linebr)
+plot(showPriorDay ? pdClose.price : na, "PDC", color.new(pdColor, 40), 1, plot.style_linebr)
+plot(showOr ? orAHigh.price : na, "OR A high", orColor, 1, plot.style_linebr)
+plot(showOr ? orALow.price : na, "OR A low", orColor, 1, plot.style_linebr)
+plot(showOr ? orBHigh.price : na, "OR B high", color.new(orColor, 40), 1, plot.style_linebr)
+plot(showOr ? orBLow.price : na, "OR B low", color.new(orColor, 40), 1, plot.style_linebr)
+
+// ── labels: one per level, on the bar that set it ───────────────────────────
+newTag(color tone, string style) =>
+    label.new(na, na, "", xloc.bar_time, color = tone, textcolor = color.white, style = style,
+         size = size.small)
+
+// Moves the label to the level's bar; a hidden or na level parks it at na (not drawn).
+tagLevel(label tag, Level level, string name, bool visible) =>
+    tag.set_xy(level.origin, visible ? level.price : na)
+    tag.set_text(name + " " + str.tostring(level.price, format.mintick))
+
+var label pmhTag = newTag(pmColor, label.style_label_down)
+var label pmlTag = newTag(pmColor, label.style_label_up)
+var label pdhTag = newTag(pdColor, label.style_label_down)
+var label pdlTag = newTag(pdColor, label.style_label_up)
+var label pdcTag = newTag(pdColor, label.style_label_left)
+var label orahTag = newTag(orColor, label.style_label_down)
+var label oralTag = newTag(orColor, label.style_label_up)
+var label orbhTag = newTag(orColor, label.style_label_down)
+var label orblTag = newTag(orColor, label.style_label_up)
+
+// When both ranges were set on the same bar, one label names both.
+orAName = "OR" + str.tostring(orShort)
+orBName = "OR" + str.tostring(orLong)
+orBoth = orAName + "/" + str.tostring(orLong)
+sharedHigh = orAHigh.origin == orBHigh.origin
+sharedLow = orALow.origin == orBLow.origin
+
+// Only the latest position is ever seen: move labels on the chart's last bar.
+if barstate.islast or barstate.islastconfirmedhistory
+    tagLevel(pmhTag, pmHigh, "PMH", showPremarket)
+    tagLevel(pmlTag, pmLow, "PML", showPremarket)
+    tagLevel(pdhTag, pdHigh, "PDH", showPriorDay)
+    tagLevel(pdlTag, pdLow, "PDL", showPriorDay)
+    tagLevel(pdcTag, pdClose, "PDC", showPriorDay)
+    tagLevel(orahTag, orAHigh, (sharedHigh ? orBoth : orAName) + " H", showOr)
+    tagLevel(oralTag, orALow, (sharedLow ? orBoth : orAName) + " L", showOr)
+    tagLevel(orbhTag, orBHigh, orBName + " H", showOr and not sharedHigh)
+    tagLevel(orblTag, orBLow, orBName + " L", showOr and not sharedLow)
+
+alertcondition(ta.crossover(close, pmHigh.price), "Close above PMH", "Close crossed above PMH")
+alertcondition(ta.crossover(close, pdHigh.price), "Close above PDH", "Close crossed above PDH")
+alertcondition(ta.crossover(close, orAHigh.price), "Close above OR A high", "Close crossed above OR A high")
+alertcondition(ta.crossunder(close, orALow.price), "Close below OR A low", "Close crossed below OR A low")

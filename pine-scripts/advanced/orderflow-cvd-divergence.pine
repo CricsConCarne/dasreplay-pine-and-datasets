@@ -1,0 +1,82 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+// Order Flow: Delta, CVD + Divergences — DAS Replay Pine Script pack
+//
+// Purpose
+//   Reads DAS Replay's native order-flow namespace: per-bar delta (volume
+//   bought at the ask minus volume sold at the bid), cumulative volume delta
+//   (CVD), and the ask/bid volume split. Flags divergences between price and
+//   CVD at confirmed swing pivots:
+//     bearish  price makes a higher swing high, CVD makes a lower one
+//              (buyers are not paying up for the new high)
+//     bullish  price makes a lower swing low, CVD makes a higher one
+//              (sellers are not hitting the bid into the new low)
+//
+// Inputs
+//   Pane shows          CVD line, or per-bar delta columns
+//   Divergence pivot    bars each side that confirm a swing
+//   Max pivot distance  ignore a pair of swings further apart than this
+//
+// Requires
+//   DAS Replay `flow.*` (not standard TradingView Pine). The aggressor fields
+//   (delta, cvd, volumeAtAsk, volumeAtBid) are only supplied in ORDERFLOW mode
+//   (desk Orderflow source, or run_script/render_script mode "orderflow"); in
+//   Bars or Ticks mode they read na and this pane stays empty. Equity sides are
+//   classified with the quote rule (~95 %); futures carry the exchange side.
+//
+// License: MIT — see LICENSE. © 2026 Shark Belly Industries, LLC (DAS Replay)
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("Order Flow: Delta, CVD + Divergences", shorttitle = "CVD Div", overlay = false)
+
+const string SHOW_CVD = "CVD"
+const string SHOW_DELTA = "Bar delta"
+
+paneMode  = input.string(SHOW_CVD, "Pane shows", options = [SHOW_CVD, SHOW_DELTA])
+pivotLen  = input.int(3, "Divergence pivot length", minval = 1, maxval = 20)
+maxSpan   = input.int(60, "Max pivot distance (bars)", minval = 5, maxval = 500)
+buyColor  = input.color(#26a69a, "Buying", display = display.none)
+sellColor = input.color(#ef5350, "Selling", display = display.none)
+
+delta = flow.delta
+cvd = flow.cvd
+sidedVolume = flow.volumeAtAsk + flow.volumeAtBid
+askShare = sidedVolume > 0 ? 100 * flow.volumeAtAsk / sidedVolume : na
+
+plot(paneMode == SHOW_CVD ? cvd : na, "CVD", color.new(#42a5f5, 0), 2)
+plot(paneMode == SHOW_DELTA ? delta : na, "Delta", delta >= 0 ? buyColor : sellColor,
+     style = plot.style_columns)
+plot(askShare, "Volume at ask (%)", display = display.data_window)
+hline(0, "Zero", color.new(color.gray, 60), hline.style_dotted)
+
+// ── divergences at confirmed pivots ─────────────────────────────────────────
+type Pivot
+    float price = na
+    float flowValue = na
+    int barIndex = na
+
+var Pivot prevHigh = Pivot.new()
+var Pivot prevLow = Pivot.new()
+
+pivotHigh = ta.pivothigh(high, pivotLen, pivotLen)
+pivotLow  = ta.pivotlow(low, pivotLen, pivotLen)
+cvdAtPivot = cvd[pivotLen]
+
+isPairable(Pivot previous) =>
+    not na(previous.flowValue) and bar_index - pivotLen - previous.barIndex <= maxSpan
+
+bearishDiv = false
+bullishDiv = false
+if not na(pivotHigh) and not na(cvdAtPivot)
+    bearishDiv := isPairable(prevHigh) and pivotHigh > prevHigh.price and cvdAtPivot < prevHigh.flowValue
+    prevHigh := Pivot.new(pivotHigh, cvdAtPivot, bar_index - pivotLen)
+if not na(pivotLow) and not na(cvdAtPivot)
+    bullishDiv := isPairable(prevLow) and pivotLow < prevLow.price and cvdAtPivot > prevLow.flowValue
+    prevLow := Pivot.new(pivotLow, cvdAtPivot, bar_index - pivotLen)
+
+plotshape(bearishDiv, "Bearish divergence", shape.triangledown, location.top, sellColor,
+     offset = -pivotLen, size = size.small, text = "DIV")
+plotshape(bullishDiv, "Bullish divergence", shape.triangleup, location.bottom, buyColor,
+     offset = -pivotLen, size = size.small, text = "DIV")
+
+alertcondition(bearishDiv, "Bearish CVD divergence", "Higher swing high on lower CVD")
+alertcondition(bullishDiv, "Bullish CVD divergence", "Lower swing low on higher CVD")

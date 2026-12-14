@@ -1,0 +1,140 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+// Market Structure: BOS / CHoCH + Order Blocks — DAS Replay Pine Script pack
+//
+// Purpose
+//   Tracks confirmed pivot swing highs/lows. A close through the last swing
+//   in the direction of the current trend is a Break of Structure (BOS); a
+//   close through it against the trend is a Change of Character (CHoCH). Each
+//   break draws a dashed line from the broken swing and a label.
+//   On every break, the last opposite-colour candle of the leg that caused it
+//   becomes an Order Block (OB) box. An OB stays coloured and extends right
+//   while unmitigated, turns grey once price trades back into it (mitigated),
+//   and is deleted once price closes through its far side (invalidated).
+//
+// Inputs
+//   Swing pivot length    bars each side that confirm a swing
+//   Order block lookback  most bars searched back for the OB candle
+//   Max order blocks      the oldest OB is deleted past it
+//
+// Notes
+//   Standard Pine v6 (runs on TradingView too). No request.security, no flow.*.
+//   Lines, labels and boxes are capped (max_*_count), and invalidated OBs are
+//   deleted, so long 1m sessions stay light.
+//
+// License: MIT — see LICENSE. © 2026 Shark Belly Industries, LLC (DAS Replay)
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("Market Structure: BOS / CHoCH + Order Blocks", shorttitle = "Structure", overlay = true,
+     max_lines_count = 100, max_labels_count = 100, max_boxes_count = 100)
+
+const string STRUCTURE = "Structure"
+const string BLOCKS = "Order blocks"
+
+pivotLen   = input.int(5, "Swing pivot length", minval = 1, maxval = 50, group = STRUCTURE)
+bullColor  = input.color(#26a69a, "Bullish", group = STRUCTURE, display = display.none)
+bearColor  = input.color(#ef5350, "Bearish", group = STRUCTURE, display = display.none)
+showBlocks = input.bool(true, "Show order blocks", group = BLOCKS)
+obLookback = input.int(30, "Order block lookback (bars)", minval = 1, maxval = 200, group = BLOCKS)
+maxBlocks  = input.int(10, "Max order blocks", minval = 1, maxval = 50, group = BLOCKS)
+mitigated  = input.color(color.new(color.gray, 85), "Mitigated block", group = BLOCKS, display = display.none)
+
+const int BULL = 1
+const int BEAR = -1
+
+type Swing
+    float price = na
+    int barIndex = na
+    int barTime = na
+    bool broken = true
+
+type OrderBlock
+    box zone
+    int side
+    bool isMitigated = false
+
+var Swing lastHigh = Swing.new()
+var Swing lastLow = Swing.new()
+var int trend = 0
+var array<OrderBlock> blocks = array.new<OrderBlock>()
+
+swingHighNew = ta.pivothigh(high, pivotLen, pivotLen)
+swingLowNew  = ta.pivotlow(low, pivotLen, pivotLen)
+if not na(swingHighNew)
+    lastHigh := Swing.new(swingHighNew, bar_index - pivotLen, time[pivotLen], false)
+if not na(swingLowNew)
+    lastLow := Swing.new(swingLowNew, bar_index - pivotLen, time[pivotLen], false)
+
+// Line from the broken swing to the breaking bar, labelled BOS or CHoCH. Placed by bar time:
+// a swing can be older than max_bars_back on a trending 1m day.
+drawBreak(Swing swing, int side, string tag) =>
+    color tone = side == BULL ? bullColor : bearColor
+    int midTime = swing.barTime + int((time - swing.barTime) / 2)
+    string labelStyle = side == BULL ? label.style_label_down : label.style_label_up
+    line.new(swing.barTime, swing.price, time, swing.price, xloc.bar_time, color = tone,
+         style = line.style_dashed)
+    label.new(midTime, swing.price, tag, xloc.bar_time, color = tone, textcolor = color.white,
+         style = labelStyle, size = size.small)
+
+// The last candle against the break inside the leg that made it: a down candle before an up break.
+orderBlockOffset(int side, int legStart) =>
+    int found = na
+    int depth = math.min(obLookback, bar_index - legStart)
+    if depth >= 1
+        for i = 1 to depth
+            bool against = side == BULL ? close[i] < open[i] : close[i] > open[i]
+            if against
+                found := i
+                break
+    found
+
+addOrderBlock(int side, int legStart) =>
+    int offset = orderBlockOffset(side, legStart)
+    if showBlocks and not na(offset)
+        color fill = color.new(side == BULL ? bullColor : bearColor, 80)
+        box zone = box.new(bar_index - offset, high[offset], bar_index, low[offset],
+             border_color = na, bgcolor = fill)
+        blocks.push(OrderBlock.new(zone, side))
+        if blocks.size() > maxBlocks
+            blocks.shift().zone.delete()
+
+// Mitigated once price trades back into the block; invalidated (deleted) once it closes through it.
+updateBlocks() =>
+    int count = blocks.size()
+    if count > 0
+        for i = count - 1 to 0
+            OrderBlock block = blocks.get(i)
+            float top = block.zone.get_top()
+            float bottom = block.zone.get_bottom()
+            bool invalid = block.side == BULL ? close < bottom : close > top
+            bool touched = block.side == BULL ? low <= top : high >= bottom
+            if invalid
+                blocks.remove(i)
+                block.zone.delete()
+            else if not block.isMitigated
+                block.zone.set_right(bar_index)
+                if touched and block.zone.get_left() < bar_index - 1
+                    block.isMitigated := true
+                    block.zone.set_bgcolor(mitigated)
+
+updateBlocks()
+
+bullBreak = not lastHigh.broken and close > lastHigh.price
+bearBreak = not lastLow.broken and close < lastLow.price
+
+if bullBreak
+    drawBreak(lastHigh, BULL, trend == BEAR ? "CHoCH" : "BOS")
+    addOrderBlock(BULL, lastLow.barIndex)
+    lastHigh.broken := true
+    trend := BULL
+if bearBreak
+    drawBreak(lastLow, BEAR, trend == BULL ? "CHoCH" : "BOS")
+    addOrderBlock(BEAR, lastHigh.barIndex)
+    lastLow.broken := true
+    trend := BEAR
+
+plot(trend, "Trend (1 up, -1 down)", display = display.data_window)
+
+alertcondition(bullBreak and trend[1] == BEAR, "Bullish CHoCH", "Close above swing high against a down trend")
+alertcondition(bearBreak and trend[1] == BULL, "Bearish CHoCH", "Close below swing low against an up trend")
+alertcondition(bullBreak and trend[1] != BEAR, "Bullish BOS", "Close above swing high with the trend")
+alertcondition(bearBreak and trend[1] != BULL, "Bearish BOS", "Close below swing low with the trend")

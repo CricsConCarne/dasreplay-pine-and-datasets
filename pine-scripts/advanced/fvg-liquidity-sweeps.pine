@@ -1,0 +1,108 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+// Fair Value Gaps + Liquidity Sweeps — DAS Replay Pine Script pack
+//
+// Purpose
+//   Boxes every three-bar fair value gap (a candle whose range leaves a hole
+//   between the candles on either side), shrinks the box as price trades back
+//   into it, and deletes it once the gap is fully filled. Marks liquidity
+//   sweeps: a wick through the last confirmed swing high/low that closes back
+//   inside it (stops taken, move rejected).
+//
+// Inputs
+//   Min gap size (× ATR)  ignore gaps smaller than this fraction of ATR(14)
+//   Max open gaps         per side; the oldest open gap is deleted past it
+//   Swing pivot length    bars each side that confirm a swing high/low
+//
+// Notes
+//   Standard Pine v6 (runs on TradingView too). No request.security, no flow.*.
+//   Drawing objects are capped and filled gaps are deleted, so long 1m
+//   sessions stay light.
+//
+// License: MIT — see LICENSE. © 2026 Shark Belly Industries, LLC (DAS Replay)
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("FVG + Liquidity Sweeps", shorttitle = "FVG/Sweeps", overlay = true, max_boxes_count = 200)
+
+const string GAPS = "Fair value gaps"
+const string SWEEPS = "Liquidity sweeps"
+
+minGapAtr = input.float(0.1, "Min gap size (× ATR)", minval = 0, step = 0.05, group = GAPS)
+maxGaps   = input.int(25, "Max open gaps per side", minval = 1, maxval = 100, group = GAPS)
+bullFill  = input.color(color.new(#26a69a, 80), "Bullish gap", group = GAPS, display = display.none)
+bearFill  = input.color(color.new(#ef5350, 80), "Bearish gap", group = GAPS, display = display.none)
+pivotLen  = input.int(5, "Swing pivot length", minval = 1, maxval = 50, group = SWEEPS)
+showSwing = input.bool(true, "Show swing levels", group = SWEEPS)
+
+const int BULL = 1
+const int BEAR = -1
+
+// Shrinks each open gap to the part price has not traded into, deletes the filled ones.
+updateGaps(array<box> gaps, int side) =>
+    int count = gaps.size()
+    if count > 0
+        for i = count - 1 to 0
+            box gap = gaps.get(i)
+            bool filled = side == BULL ? low <= gap.get_bottom() : high >= gap.get_top()
+            if filled
+                gaps.remove(i)
+                gap.delete()
+            else
+                if side == BULL
+                    gap.set_top(math.min(gap.get_top(), low))
+                else
+                    gap.set_bottom(math.max(gap.get_bottom(), high))
+                gap.set_right(bar_index)
+
+addGap(array<box> gaps, float top, float bottom, color fill) =>
+    gaps.push(box.new(bar_index - 2, top, bar_index, bottom, border_color = na, bgcolor = fill))
+    if gaps.size() > maxGaps
+        gaps.shift().delete()
+
+var array<box> bullGaps = array.new<box>()
+var array<box> bearGaps = array.new<box>()
+
+updateGaps(bullGaps, BULL)
+updateGaps(bearGaps, BEAR)
+
+atr = ta.atr(14)
+minGap = nz(atr) * minGapAtr
+bullGap = bar_index >= 2 and low > high[2] and low - high[2] >= minGap
+bearGap = bar_index >= 2 and high < low[2] and low[2] - high >= minGap
+
+if bullGap
+    addGap(bullGaps, low, high[2], bullFill)
+if bearGap
+    addGap(bearGaps, low[2], high, bearFill)
+
+// ── liquidity sweeps ────────────────────────────────────────────────────────
+swingHighNew = ta.pivothigh(high, pivotLen, pivotLen)
+swingLowNew  = ta.pivotlow(low, pivotLen, pivotLen)
+
+var float swingHigh = na
+var float swingLow  = na
+if not na(swingHighNew)
+    swingHigh := swingHighNew
+if not na(swingLowNew)
+    swingLow := swingLowNew
+
+buySideSweep  = not na(swingHigh) and high > swingHigh and close < swingHigh
+sellSideSweep = not na(swingLow) and low < swingLow and close > swingLow
+
+plot(showSwing ? swingHigh : na, "Swing high", color.new(#ef5350, 40), 1, plot.style_linebr)
+plot(showSwing ? swingLow : na, "Swing low", color.new(#26a69a, 40), 1, plot.style_linebr)
+
+// A swept level has paid out its liquidity: stop tracking it.
+if buySideSweep
+    swingHigh := na
+if sellSideSweep
+    swingLow := na
+
+plotshape(buySideSweep, "Buy-side sweep", shape.triangledown, location.abovebar, #ef5350,
+     size = size.small, text = "SWP")
+plotshape(sellSideSweep, "Sell-side sweep", shape.triangleup, location.belowbar, #26a69a,
+     size = size.small, text = "SWP")
+
+alertcondition(bullGap, "Bullish FVG", "New bullish fair value gap")
+alertcondition(bearGap, "Bearish FVG", "New bearish fair value gap")
+alertcondition(buySideSweep, "Buy-side sweep", "Wick above swing high closed back below it")
+alertcondition(sellSideSweep, "Sell-side sweep", "Wick below swing low closed back above it")
