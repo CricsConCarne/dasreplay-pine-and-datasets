@@ -1,0 +1,32 @@
+//@version=6
+indicator("VWAP Pullback Signals", overlay = true)
+
+length = input.int(20, "EMA length", minval = 2)
+rewardRisk = input.float(2.0, "Reward : risk", minval = 0.5, step = 0.5)
+
+vwapLine = ta.vwap(hlc3)
+emaLine = ta.ema(close, length)
+
+trendUp = close > vwapLine and emaLine > vwapLine
+pulledBack = low <= emaLine
+reclaimed = close > emaLine and close > open
+setup = trendUp and pulledBack and reclaimed
+
+var float stopPrice = na
+var float targetPrice = na
+
+exitSignal = not na(stopPrice) and (low <= stopPrice or high >= targetPrice)
+if exitSignal
+    stopPrice := na
+    targetPrice := na
+
+buySignal = setup and na(stopPrice)
+if buySignal
+    stopPrice := low
+    targetPrice := close + (close - low) * rewardRisk
+
+plot(vwapLine, "VWAP", color.orange, 2)
+plot(emaLine, "EMA", color.aqua, 2)
+plotshape(buySignal, "Buy", shape.triangleup, location.belowbar, color.lime, size = size.small)
+plotshape(exitSignal, "Exit", shape.xcross, location.abovebar, color.red, size = size.small)
+alertcondition(buySignal, "Buy", "VWAP pullback: buy")

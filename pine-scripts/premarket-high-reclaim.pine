@@ -1,0 +1,23 @@
+//@version=6
+indicator("Premarket High Reclaim", overlay = true)
+
+volMultiplier = input.float(1.5, "Volume multiple vs 20-bar SMA", minval = 0.5, step = 0.25)
+
+inPremarket = not na(time(timeframe.period, "0400-0930:23456", "America/New_York"))
+inRth = not na(time(timeframe.period, "0930-1600:23456", "America/New_York"))
+isNewDay = ta.change(time("D")) != 0
+
+var float pmHigh = na
+if isNewDay
+    pmHigh := na
+if inPremarket
+    pmHigh := na(pmHigh) ? high : math.max(pmHigh, high)
+
+vwapLine = ta.vwap(hlc3)
+avgVol = ta.sma(volume, 20)
+reclaim = inRth and not na(pmHigh) and ta.crossover(close, pmHigh) and close > vwapLine and volume >= avgVol * volMultiplier
+
+plot(vwapLine, "VWAP", color.orange, 2)
+plot(pmHigh, "Premarket High", color.yellow, 2, plot.style_linebr)
+plotshape(reclaim, "PM High Reclaim", shape.triangleup, location.belowbar, color.aqua, size = size.small)
+alertcondition(reclaim, "PM High Reclaim", "Regular-session reclaim of premarket high")

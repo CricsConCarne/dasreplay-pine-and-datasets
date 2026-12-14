@@ -1,0 +1,34 @@
+//@version=6
+indicator("Opening Range Breakout (VWAP Filtered)", overlay = true)
+
+orMinutes = input.int(5, "Opening range (minutes)", minval = 1, maxval = 60)
+useVwapFilter = input.bool(true, "Require close above VWAP")
+
+inOr = not na(time(timeframe.period, "0930-0935:23456", "America/New_York"))
+inRth = not na(time(timeframe.period, "0930-1600:23456", "America/New_York"))
+isNewDay = ta.change(time("D")) != 0
+
+var float orHigh = na
+var float orLow = na
+var bool firedToday = false
+
+if isNewDay
+    orHigh := na
+    orLow := na
+    firedToday := false
+
+if inOr
+    orHigh := na(orHigh) ? high : math.max(orHigh, high)
+    orLow := na(orLow) ? low : math.min(orLow, low)
+
+vwapLine = ta.vwap(hlc3)
+aboveVwap = not useVwapFilter or close > vwapLine
+breakout = inRth and not inOr and not firedToday and not na(orHigh) and close > orHigh and aboveVwap
+if breakout
+    firedToday := true
+
+plot(vwapLine, "VWAP", color.orange, 2)
+plot(orHigh, "OR High", color.lime, 1, plot.style_linebr)
+plot(orLow, "OR Low", color.red, 1, plot.style_linebr)
+plotshape(breakout, "ORB Long", shape.triangleup, location.belowbar, color.lime, size = size.small)
+alertcondition(breakout, "ORB Long", "Opening range breakout above VWAP")
