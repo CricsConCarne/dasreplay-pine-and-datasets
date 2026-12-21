@@ -41,6 +41,7 @@ Setup guide for connecting Claude: [https://dasreplay.com/claude/](https://dasre
 |---|---|---|---|
 | `datasets/small-cap-stocks-doubling-intraday.csv` | 2025-05-09 to 2026-11-27 | Session share of US trading days with 50%+, 100%+, and 200%+ small-cap common-stock runners, plus gap-and-fade rates. | [How often a small-cap stock doubles in a trading day](https://dasreplay.com/data/small-cap-stocks-doubling-intraday/) |
 | `datasets/premarket-vs-regular-hours-small-cap-movers.csv` | 2025-05-09 to 2026-11-27 | Share of 50%+ (n = 2,528) and 100%+ (n = 906) small-cap runners hitting their threshold or peaking during premarket (04:00–09:29 ET) vs regular hours (09:30–15:59 ET). | [Premarket vs regular hours: when small-cap movers make their move](https://dasreplay.com/data/premarket-vs-regular-movers/) |
+| `datasets/day-trading-slippage-by-latency.csv` | 2026-06-09 to 2026-11-10 | Simulated small-cap vs large-cap arrival slippage, book-walking spillover, and in-flight NBBO drift across Retail (180ms), Direct-Access (120ms), and Colo-Pro (30ms) latency profiles (2,430 fills). | [Day trading slippage by latency: small-cap vs large-cap fills](https://dasreplay.com/data/day-trading-slippage-by-latency/) |
 
 ## Citation
 
