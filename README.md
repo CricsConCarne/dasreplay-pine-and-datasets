@@ -1,6 +1,6 @@
 # DAS Replay — Open Pine Script Starter Templates & US Equities Tape Datasets
 
-Open Pine Script v6 indicator starter templates for the [DAS Replay Claude MCP connector](https://dasreplay.com/claude/) and reproducible CSV datasets from [DAS Replay market data studies](https://dasreplay.com/data/small-cap-stocks-doubling-intraday/).
+DAS Replay runs an MCP server for Claude to backtest Pine Script on historical US stock tick data. This repo holds open Pine Script v6 indicator starter templates for the [DAS Replay Claude MCP connector](https://dasreplay.com/claude/) and reproducible CSV datasets from [DAS Replay market data studies](https://dasreplay.com/data/small-cap-stocks-doubling-intraday/).
 
 > **Disclosure:** DAS Replay is an independent trading simulator made by Shark Belly Industries, LLC, and is not affiliated with, endorsed by or sponsored by DAS Trader Pro or its maker. Website: [dasreplay.com](https://dasreplay.com/). Historical data studies describe recorded market data only and are not investment advice.
 
